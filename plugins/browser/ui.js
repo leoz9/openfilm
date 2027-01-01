@@ -336,58 +336,69 @@ export default class OpenFilmBrowser extends HTMLElement {
     if (!this.native.onUpdates) void this.native.state().then((next) => {
       if (!received && connection === this.connection) this.take(next);
     }, () => {});
-    this.watching = true;
-    const room = root.querySelector('.room');
     this.resize = new ResizeObserver(this.requestCheck);
-    this.resize.observe(room);
     this.layers = new MutationObserver((mutations) => {
       // Updating a timecode or progress count replaces text nodes on each frame.
       // Only element changes can add or remove an overlapping menu or dialog.
       if (mutations.some((m) => m.type === 'attributes'
         || [...m.addedNodes, ...m.removedNodes].some((node) => node.nodeType === 1))) this.requestCheck();
     });
-    this.layers.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['hidden', 'open', 'aria-expanded', 'data-state'] });
-    // Studio keeps other pages and workbenches mounted. Release their native view
-    // before the next paint, even if their layout (and the room's size) stays put.
+    // Studio keeps other workbenches mounted. Only their ancestor visibility
+    // needs watching while hidden. Release the native view before the next paint.
     this.ancestors = new MutationObserver(() => {
-      if (this.canShow()) this.requestCheck();
-      else this.place(null);
+      if (!this.canShow()) return this.stopWatching();
+      this.startWatching();
+      this.requestCheck();
     });
     for (let node = this; node; node = node.parentElement) {
       this.ancestors.observe(node, { attributes: true, attributeFilter: ['inert', 'aria-hidden', 'hidden'] });
     }
+    if (this.canShow()) {
+      this.startWatching();
+      this.watch();
+    }
+  }
+
+  startWatching() {
+    if (this.watching) return;
+    this.watching = true;
+    this.resize.observe(this.shadowRoot.querySelector('.room'));
+    this.layers.observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['hidden', 'open', 'aria-expanded', 'data-state'] });
     window.addEventListener('scroll', this.requestCheck, true);
     document.addEventListener('visibilitychange', this.requestCheck);
     document.addEventListener('toggle', this.requestCheck, true);
     document.addEventListener('transitionrun', this.requestCheck, true);
     document.addEventListener('transitionend', this.requestCheck, true);
-    this.watch();
   }
 
-  disconnectedCallback() {
+  stopWatching() {
+    if (!this.watching) return;
     this.watching = false;
-    this.connection = null;
-    cancelAnimationFrame(this.stateFrame);
-    this.pendingState = this.stateFrame = undefined;
-    this.layers?.disconnect();
-    this.ancestors?.disconnect();
-    this.resize?.disconnect();
+    this.layers.disconnect();
+    this.resize.disconnect();
     cancelAnimationFrame(this.nextFrame);
     clearTimeout(this.safety);
-    clearTimeout(this.focusTimer);
     this.nextFrame = undefined;
     window.removeEventListener('scroll', this.requestCheck, true);
     document.removeEventListener('visibilitychange', this.requestCheck);
     document.removeEventListener('toggle', this.requestCheck, true);
     document.removeEventListener('transitionrun', this.requestCheck, true);
     document.removeEventListener('transitionend', this.requestCheck, true);
+    this.place(null);
+  }
+
+  disconnectedCallback() {
+    this.stopWatching();
+    this.ancestors?.disconnect();
+    this.connection = null;
+    cancelAnimationFrame(this.stateFrame);
+    this.pendingState = this.stateFrame = undefined;
     for (const stop of this.stops ?? []) stop();
     this.stops = [];
     this.shadowRoot.removeEventListener('click', this.onClick);
     this.shadowRoot.removeEventListener('keydown', this.onKey);
     this.removeEventListener('keydown', this.keepKeys);
-    this.place(null);
   }
 
   keepKeys = (event) => { if (!event.metaKey && !event.ctrlKey) event.stopPropagation(); };
@@ -738,7 +749,7 @@ export default class OpenFilmBrowser extends HTMLElement {
     this.nextFrame = undefined;
     clearTimeout(this.safety);
     if (!this.watching) return;
-    if (!this.canShow()) { this.place(null); return; }
+    if (!this.canShow()) { this.stopWatching(); return; }
     const room = this.shadowRoot.querySelector('.room');
     const r = room.getBoundingClientRect();
     const visible = r.width >= 40 && r.height >= 40 && getComputedStyle(this).visibility !== 'hidden';

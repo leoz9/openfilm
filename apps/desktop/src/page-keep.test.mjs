@@ -438,7 +438,7 @@ test('a retained browser releases its native page before paint and only the visi
     const result = await tab.evaluate(async (source) => {
       const { default: Browser } = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
       customElements.define('of-browser', Browser);
-      const events = [], focus = [];
+      const events = [], focus = [], checks = [];
       const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const mount = (id, left, behind) => {
         globalThis.openfilmNative = { browser: {
@@ -449,7 +449,10 @@ test('a retained browser releases its native page before paint and only the visi
         layer.style.cssText = `position:absolute;left:${left}px;top:0;width:400px`;
         const panel = layer.appendChild(document.createElement('div'));
         panel.setAttribute('aria-hidden', String(behind));
-        const view = panel.appendChild(document.createElement('of-browser'));
+        const view = document.createElement('of-browser');
+        const check = view.requestCheck;
+        view.requestCheck = () => { checks.push(id); check(); };
+        panel.appendChild(view);
         view.style.cssText = 'display:block;height:500px';
         return { layer, panel, view };
       };
@@ -463,6 +466,12 @@ test('a retained browser releases its native page before paint and only the visi
       await Promise.resolve();
       const immediate = events.slice();
       await frames();
+      // One workbench was hidden at mount, the other just left the foreground.
+      checks.length = 0;
+      document.body.appendChild(document.createElement('article'));
+      window.dispatchEvent(new Event('scroll'));
+      await frames();
+      const hiddenChecks = checks.slice();
       a.layer.inert = true;
       a.panel.setAttribute('aria-hidden', 'false');
       await frames();
@@ -474,16 +483,23 @@ test('a retained browser releases its native page before paint and only the visi
       await new Promise((done) => setTimeout(done, 420));
       for (const ask of focus) ask();
       const focused = a.view.shadowRoot.activeElement === field;
+      // A visible workbench watches for overlays again, even without a resize.
+      const menu = document.body.appendChild(document.createElement('div'));
+      menu.style.cssText = 'position:fixed;top:180px;left:50px;width:150px;height:100px;z-index:2';
+      await frames();
+      menu.remove();
+      await frames();
       a.layer.inert = true;
       b.panel.removeAttribute('aria-hidden');
       await frames();
       a.layer.remove();
       await frames();
-      return { immediate, focused, events };
+      return { immediate, focused, events, hiddenChecks };
     }, ui);
     assert.deepEqual(result.immediate, ['A+', 'A-']);
+    assert.deepEqual(result.hiddenChecks, []);
     assert.ok(result.focused);
-    assert.deepEqual(result.events, ['A+', 'A-', 'A+', 'A-', 'B+']);
+    assert.deepEqual(result.events, ['A+', 'A-', 'A+', 'A-', 'A+', 'A-', 'B+']);
   } finally { await tab.close(); }
 });
 
