@@ -419,6 +419,8 @@ export const enUS = {
     addAttachment: "Add files or photos",
     addMenu: 'Add',
     dropReference: "Drop to reference in chat",
+    dropAttachment: "Drop to attach",
+    dropInline: "Drop to insert here",
     referenceFailed: "Could not find this item. Check its location and try again.",
     addFolder: "Add folder",
     plugins: 'Community',

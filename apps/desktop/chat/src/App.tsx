@@ -8,7 +8,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { hasMessages, navigationSessions } from '../../src/session-navigation.mjs';
-import { ArrowDown, ArrowUp, ChevronLeft, FolderOpen, Loader2, Play, Square, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AtSign, ChevronLeft, FolderOpen, Loader2, Paperclip, Play, Square, TextCursor, Undo2, X } from 'lucide-react';
 import { buildPromptDisplay, type Turn } from '@openfilm/shared';
 import { translate, useT } from '@/i18n';
 import { ChatBoundary } from '@/components/ChatBoundary';
@@ -132,6 +132,15 @@ import { ChatProjectContext, WaitingContext } from './lib/developer';
 const NO_ITEMS: TranscriptItem[] = [];
 const EMPTY_STORE: LocalTranscriptStore = { get: () => NO_ITEMS, subscribe: () => () => {} };
 const QUEUE_KEY = /mac/i.test(navigator.platform) ? '⌥ Enter' : 'Alt+Enter';
+
+// A library drag can also carry a Studio resource. Match the order in which the drop handlers take it.
+function chatDrop(data: DataTransfer) {
+  if (data.types.includes(SAID_DRAG)) return 'dropReference';
+  if (data.types.includes(LOCAL_MEDIA_DRAG)) return 'dropAttachment';
+  if (transferHasStudioRefs(data)) return 'dropReference';
+  return transferHasFiles(data) ? 'dropAttachment' : null;
+}
+const showsDropCaret = (data: DataTransfer) => Boolean(chatDrop(data));
 
 // The available width depends on both the sidebar and which controls are next to the editor.
 function ComposerHint({ text, compact }: { text: string; compact: string }) {
@@ -615,7 +624,7 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
     const added = composerFiles.addPaths([path], { error: t('project.referenceFailed') }, 'link');
     hold(added);
   };
-  const [dropping, setDropping] = React.useState(false);
+  const [dropHint, setDropHint] = React.useState<'dropAttachment' | 'dropInline' | 'dropReference' | null>(null);
   /** files of the project pointed at with @ (their pills turn back into their paths when sent) */
   const [fileRefs, setFileRefs] = React.useState<PromptReference[]>(initial?.files ?? []);
   /* the project's parts as Studio's tabs (a film's timelines), two or more: where a message is for; one referenced with @ */
@@ -656,12 +665,6 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
   /* a video named by its link is watched for the agent while one writes (lib/watched-links) */
   const videoLinks = useWatchedLinks(followUpRefs.map((pill) => studioRefs.get(pill.id)), (link, tag) => setStudioRefs((map) => (map.has(link) ? new Map(map).set(link, tag) : map)));
   const pillState = React.useCallback((pill: PromptReference) => attachmentState(pill) ?? videoLinks.state(pill.id), [attachmentState, videoLinks.state]);
-  /** what the card takes from a drag: files from the disk, Studio's things */
-  const showsDropCaret = React.useCallback(
-    (data: DataTransfer) => transferHasStudioRefs(data) || data.types.includes(LOCAL_MEDIA_DRAG) || data.types.includes(SAID_DRAG) || transferHasFiles(data),
-    [],
-  );
-
   /* ── the @ menu: this moment in Studio, and the project's files (asked for when the menu opens) ── */
   const [mentionFiles, setMentionFiles] = React.useState<Array<{ path: string; kind: string; size: number }>>([]);
   const [mentionFolders, setMentionFolders] = React.useState<string[]>([]);
@@ -1937,24 +1940,37 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
     composerRef.current?.focus();
   };
 
-  // The whole conversation takes references. A drop on the editor's text is handled
-  // by Lexical at the pointer. Elsewhere the references go at the saved caret.
-  const onChatDragOver = (event: React.DragEvent<HTMLElement>) => {
-    if (!event.currentTarget.contains(event.target as Node) || !showsDropCaret(event.dataTransfer)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    setDropping(true);
-  };
   /* where in what is written something was let go; elsewhere, or with nothing written, nowhere in it */
   const placeOf = (event: React.DragEvent<HTMLElement>) =>
     (written.trim() && (event.target as Element).closest?.('[data-prompt-editor]') ? { x: event.clientX, y: event.clientY } : undefined);
+  const onChatDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const kind = chatDrop(event.dataTransfer);
+    if (!kind) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setDropHint(placeOf(event) ? 'dropInline' : kind);
+  };
+  const dropping = dropHint !== null;
+  React.useEffect(() => {
+    if (!dropping) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, capture: true };
+    const clear = () => setDropHint(null);
+    window.addEventListener('drop', clear, options);
+    window.addEventListener('dragend', clear, options);
+    window.addEventListener('blur', clear, { signal: controller.signal });
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); clear(); }
+    }, options);
+    return () => controller.abort();
+  }, [dropping]);
   // A library item belongs to a different root. Take it like a local file before
   // the editor can interpret its relative name as a file in this project. One from
   // the Library beside the film says itself what it is known by here.
   const onLocalMediaDrop = (event: React.DragEvent<HTMLElement>) => {
     const { types } = event.dataTransfer;
     if (!(types.includes(LOCAL_MEDIA_DRAG) || types.includes(SAID_DRAG)) || !event.currentTarget.contains(event.target as Node)) return;
-    setDropping(false);
     event.preventDefault();
     event.stopPropagation();
     const said = saidOf(event.dataTransfer);
@@ -1978,7 +1994,6 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
     });
   };
   const onChatDrop = (event: React.DragEvent<HTMLElement>) => {
-    setDropping(false);
     if (!event.currentTarget.contains(event.target as Node)) return;
     const data = event.dataTransfer;
     const fromStudio = transferHasStudioRefs(data);
@@ -2015,7 +2030,8 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
   const composerLine = React.useRef<HTMLDivElement>(null);
   const oneLine = useOneLine(composerLine, written, speaking);
   const tall = studioStart || heldFiles.length > 0 || quoteDrafts.length > 0 || !oneLine || (speaking && Boolean(written.trim()));
-  const specialHint = dropping ? t('project.dropReference') : voicePlaceholder(voice, t);
+  const DropIcon = dropHint === 'dropAttachment' ? Paperclip : dropHint === 'dropInline' ? TextCursor : AtSign;
+  const specialHint = voicePlaceholder(voice, t);
   const recalling = hasQueue && !followUpFilled;
   const placeholder = specialHint || (recalling ? t('composer.recallPlaceholder')
     : queueOnly ? t('composer.queuePlaceholder') : live ? t('composer.workingPlaceholder')
@@ -2034,10 +2050,16 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
         data-prompt-shell=""
         {...(ask ? { 'data-asks': ask, style: { '--asks': JSON.stringify(t(`project.${ask}`)) } as React.CSSProperties } : {})}
         /* while one speaks, its corners go round the round buttons in them */
-        className={`${speaking ? 'rounded-[22px]' : 'rounded-[14px]'} border bg-[var(--chat-composer-bg)] transition-[border-color,border-radius] duration-150 ${
+        className={`relative ${speaking ? 'rounded-[22px]' : 'rounded-[14px]'} border bg-[var(--chat-composer-bg)] transition-[border-color,border-radius] duration-150 ${
           dropping ? 'border-[var(--accent)]' : 'border-[var(--border)] focus-within:border-[var(--border-strong)]'
         }`}
       >
+        {dropHint && (
+          <div role="status" className="openfilm-chat-pill pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 w-max max-w-full -translate-x-1/2">
+            <DropIcon size={14} className="shrink-0" aria-hidden />
+            <span className="truncate">{t(`project.${dropHint}`)}</span>
+          </div>
+        )}
         {openedFile ? <AttachmentPreview item={openedFile} onClose={() => setOpenedFile(null)} /> : null}
         <ChatSelectionQuote
           key={sessionId}
@@ -2168,7 +2190,7 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
                 runs on under it, fading out behind it so the words under the composer stay clear */}
             <aside data-chat-drop="" data-studio-start={studioStart || undefined} onDragOver={onChatDragOver} onDropCapture={onLocalMediaDrop} onDrop={onChatDrop}
               onDragLeave={(event) => {
-                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropping(false);
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropHint(null);
               }}
               className={`relative flex min-h-0 min-w-0 flex-col overflow-hidden ${assetsOverlay ? 'mt-auto shrink-0' : 'flex-1 bg-[var(--bg-panel)]'}`}>
               <div className={`relative min-h-0 min-w-0 ${studioStart ? 'mt-auto' : 'flex-1'} flex-col ${assetsOverlay ? 'hidden' : 'flex'}`}>
@@ -2251,7 +2273,7 @@ function ChatPane({ project, banners, selection, assetsOpen, assetsOverlay, star
               <div ref={composerBlockRef} className={`relative flex shrink-0 flex-col px-4 pb-1.5 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[var(--chat-column)] ${studioStart ? 'mb-auto' : ''} ${assetsOverlay ? 'bg-[linear-gradient(to_bottom,transparent_var(--back-row,0px),var(--bg-panel)_var(--back-row,0px))]' : ''}`}>
                 {assetsOverlay ? (
                   <div ref={backRowRef} className="flex justify-center pb-2 pt-1">
-                    <button type="button" className="pointer-events-auto openfilm-chat-pill" data-back-to-chat=""
+                    <button type="button" className={`pointer-events-auto openfilm-chat-pill ${dropping ? 'invisible' : ''}`} data-back-to-chat=""
                       onClick={() => { app.setAssetsOpen(false); composerRef.current?.focus(); }}>
                       <ChevronLeft size={15} aria-hidden />{t('project.backToChat')}
                     </button>

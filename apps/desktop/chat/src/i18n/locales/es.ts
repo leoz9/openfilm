@@ -418,6 +418,8 @@ export const es: Words = {
     addAttachment: "Añadir archivos o fotos",
     addMenu: 'Añadir',
     dropReference: "Suelta para citar en el chat",
+    dropAttachment: "Suelta para adjuntar",
+    dropInline: "Suelta para insertar aquí",
     referenceFailed: "No se encontró el recurso. Comprueba su ubicación y vuelve a intentarlo.",
     addFolder: "Añadir carpeta",
     plugins: 'Comunidad',

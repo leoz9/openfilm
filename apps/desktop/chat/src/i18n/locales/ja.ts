@@ -418,6 +418,8 @@ export const ja: Words = {
     addAttachment: "ファイルや写真を追加",
     addMenu: '追加',
     dropReference: "ドロップしてチャットで参照",
+    dropAttachment: "ドロップして添付",
+    dropInline: "ドロップしてここに挿入",
     referenceFailed: "素材が見つかりません。元の場所を確認して再試行してください。",
     addFolder: "フォルダを追加",
     plugins: 'コミュニティ',

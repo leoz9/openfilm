@@ -414,6 +414,8 @@ export const ko: Words = {
     addAttachment: "파일 또는 사진 추가",
     addMenu: '추가',
     dropReference: "놓으면 대화에서 참조합니다",
+    dropAttachment: "놓으면 첨부합니다",
+    dropInline: "놓으면 여기에 삽입합니다",
     referenceFailed: "소재를 찾을 수 없습니다. 원래 위치를 확인하고 다시 시도하세요.",
     addFolder: "폴더 추가",
     plugins: '커뮤니티',

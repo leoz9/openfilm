@@ -418,6 +418,8 @@ export const zhCN: Words = {
     addAttachment: "添加文件或图片",
     addMenu: '添加',
     dropReference: "松开以引用到对话",
+    dropAttachment: "松开以添加附件",
+    dropInline: "松开以在此插入引用",
     referenceFailed: "找不到这项素材，请检查原位置后重试。",
     addFolder: "添加文件夹",
     plugins: '社区',

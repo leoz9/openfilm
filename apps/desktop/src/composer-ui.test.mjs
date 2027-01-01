@@ -60,7 +60,7 @@ async function open(t, width = 460, conversations = []) {
       onRefer: subscribe, onUseSkill: subscribe, skills: { list: async () => null, texts: async () => [] },
       developer: { get: async () => ({ logs: false, changes: true }), onChange: subscribe }, asks: { get: () => none, onChange: subscribe },
       onConversationTitleSlot: subscribe, conversationTitleSlot: () => null, onConversationManagerSlot: subscribe, conversationManagerSlot: () => null,
-      onWorkbench: subscribe, workbench: () => null, onAssets: subscribe, onProject: subscribe, onSelection: subscribe,
+      onWorkbench: subscribe, workbench: () => null, onAssets: (fn) => { window.showAssets = fn; return noop; }, onProject: subscribe, onSelection: subscribe,
       onFfmpeg: subscribe, onStudioBrowser: subscribe, onStudioFailed: subscribe, onStudioHover: subscribe,
       onSelectConversation: (_, select) => { window.select = select; return noop; }, onEditConversation: subscribe,
       publishConversations: (data) => { window.current = data?.current; }, switchingConversation: noop, setComposerHeight: noop, highlightInStudio: noop, draftRefsInStudio: noop,
@@ -205,6 +205,52 @@ test('files stand over the words, are taken out there, go with the message after
   assert.equal(sent.images, 1);
   assert.equal(await files.count(), 0);
   assert.equal(await line.getAttribute('data-composer-line'), 'one');
+});
+
+test('a drag says where a file will go, even over a written prompt, without moving the words', async (t) => {
+  const { page, editor, shell, files } = await open(t, 320);
+  const hint = shell.getByRole('status');
+  const chat = page.locator('[data-conversation-viewport]');
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }));
+    return data;
+  });
+  const over = async (target, label, dataTransfer = transfer) => {
+    const box = await target.boundingBox();
+    await target.dispatchEvent('dragover', { dataTransfer, clientX: box.x + 8, clientY: box.y + 8 });
+    await hint.filter({ hasText: label }).waitFor();
+  };
+  await over(editor, 'Drop to attach');
+  await editor.dispatchEvent('dragleave');
+  await hint.waitFor({ state: 'hidden' });
+  await editor.fill('Use these notes');
+  const before = await editor.boundingBox();
+  await over(chat, 'Drop to attach');
+  await over(editor, 'Drop to insert here');
+  assert.deepEqual(await editor.boundingBox(), before);
+  await over(chat, 'Drop to attach');
+  await chat.dispatchEvent('drop', { dataTransfer: transfer });
+  await files.first().waitFor();
+  await hint.waitFor({ state: 'hidden' });
+  const studio = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData('application/x-openfilm-resource', '{}');
+    return data;
+  });
+  await over(chat, 'Drop to reference in chat', studio);
+  await page.locator('body').dispatchEvent('drop', { dataTransfer: studio, bubbles: false });
+  await hint.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.showAssets(true));
+  const back = page.locator('[data-back-to-chat]');
+  await back.waitFor();
+  await over(shell, 'Drop to reference in chat', studio);
+  assert.equal(await back.isVisible(), false);
+  assert.ok(await hint.locator('span').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.keyboard.press('Escape');
+  await hint.waitFor({ state: 'hidden' });
+  await back.waitFor();
+  assert.equal(await editor.innerText(), 'Use these notes');
 });
 
 test('a picture pasted stands over the words; one let go on the words is a tag in them; a file alone can be sent', async (t) => {
