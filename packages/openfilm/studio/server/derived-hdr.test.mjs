@@ -23,24 +23,28 @@ test('the pictures of HDR footage are what the film plays it as', { skip: !hasFf
   const root = await mkdtemp(join(tmpdir(), "of hdr, it's [a] test-"));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   /* the same pixels, a warm grey, told to be HLG, PQ, and ordinary BT.709 */
-  const make = (name, matrix, primaries, transfer) => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=0xb8a898:s=320x180:r=25:d=2',
+  const grey = '0xb8a898', green = '0x39c642';
+  const make = (name, matrix, primaries, transfer, color = grey) => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=${color}:s=320x180:r=25:d=2`,
     '-vf', `scale=out_color_matrix=${matrix}:out_range=tv,format=yuv420p`, '-c:v', 'libx264', '-qp', '6', '-g', '5',
     '-bsf:v', `h264_metadata=video_full_range_flag=0:colour_primaries=${primaries}:matrix_coefficients=${primaries}:transfer_characteristics=${transfer}`, join(root, name)]);
   make('hlg.mp4', 'bt2020', 9, 18);
   make('pq.mp4', 'bt2020', 9, 16);
   make('sdr.mp4', 'bt709', 1, 1);
+  /* Saturated green makes a JPEG written with the video's BT.2020 matrix easy to spot. */
+  make('green.mp4', 'bt2020', 9, 18, green);
   assert.deepEqual([(await probe(root, 'hlg.mp4')).hdr, (await probe(root, 'pq.mp4')).hdr, (await probe(root, 'sdr.mp4')).hdr], ['hlg', 'pq', undefined]);
 
-  /** What the table makes of that grey, given to it as it is. */
-  const table = async (kind) => {
+  /** What the table makes of the color, given to it as it is. */
+  const table = async (kind, color = grey) => {
     await writeFile(join(root, `${kind}.cube`), displayTable(kind).body);
-    return [...execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=0xb8a898:s=16x16:d=1', '-vf', `format=gbrp16le,lut3d=file=${kind}.cube:interp=tetrahedral,format=rgb24`,
+    return [...execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=${color}:s=16x16:d=1`, '-vf', `format=gbrp16le,lut3d=file=${kind}.cube:interp=tetrahedral,format=rgb24`,
       '-frames:v', '1', '-f', 'rawvideo', '-'], { cwd: root }).subarray(0, 3)];
   };
   const hlg = await table('hlg'), pq = await table('pq');
   assert.ok(Math.abs(hlg[1] - 0xa8) > 12 && Math.abs(pq[1] - 0xa8) > 12, `the tables change it: ${hlg}, ${pq}`);
   const near = (got, want, by, why) => assert.ok(got.every((v, i) => Math.abs(v - want[i]) <= by), `${why}: ${got} for ${want}`);
-  for (const [file, want, by] of [['hlg.mp4', hlg, 6], ['pq.mp4', pq, 6], ['sdr.mp4', [0xb8, 0xa8, 0x98], 6]]) {
+  const saturated = await table('hlg', green);
+  for (const [file, want, by] of [['hlg.mp4', hlg, 6], ['pq.mp4', pq, 6], ['green.mp4', saturated, 6], ['sdr.mp4', [0xb8, 0xa8, 0x98], 6]]) {
     near(await middle(root, await frame(root, file, 400, 96)), want, by, `${file}: a frame`);
     near(await middle(root, await poster(root, file)), want, by, `${file}: its poster`);
     const { index, picture } = await strip(root, file);

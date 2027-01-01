@@ -388,7 +388,11 @@ async function forScreen(root, rel) {
   const table = displayTable(hdr);
   const file = join(await roomIn(root, TOOL_DIR, 'cache', 'frames'), table.name);
   if (!existsSync(file)) await writeAtomic(file, table.body);
-  return { turned: `,scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp,lut3d=file=${inFilter(file)}:interp=tetrahedral`, mark: '.sdr' };
+  /* Keep the film's precision through the table. JPEG readers use full-range BT.601, while
+     ffmpeg can otherwise carry the video's BT.2020 matrix into the JPEG. */
+  const turned = ',scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le'
+    + `,lut3d=file=${inFilter(file)}:interp=tetrahedral,scale=out_color_matrix=bt601:out_range=pc`;
+  return { turned, mark: '.sdr2' };
 }
 
 /**
